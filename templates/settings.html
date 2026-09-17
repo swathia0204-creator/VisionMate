@@ -1,0 +1,124 @@
+<!-- templates/settings.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VisionMate — Settings</title>
+    <script>
+        // Flask reads your hidden server-side .env file
+        // and safely prints the string tokens here before serving the page.
+        // Required on every page that loads firebase-config.js, since each
+        // route is a separate full page load and this global doesn't persist
+        // across navigations.
+        window.flaskFirebaseEnv = {
+            apiKey: "{{ config.FIREBASE_API_KEY }}",
+            authDomain: "{{ config.FIREBASE_AUTH_DOMAIN }}",
+            projectId: "{{ config.FIREBASE_PROJECT_ID }}",
+            storageBucket: "{{ config.FIREBASE_STORAGE_BUCKET }}",
+            messagingSenderId: "{{ config.FIREBASE_MESSAGING_SENDER_ID }}",
+            appId: "{{ config.appId }}"
+        };
+    </script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <style>
+        .settings-shell { flex-grow: 1; display: flex; flex-direction: column; gap: 16px; padding: 20px; overflow-y: auto; }
+        .setting-block {
+            border: 1px solid var(--border);
+            background: var(--surface);
+            border-radius: var(--radius-md);
+            padding: 24px;
+            box-shadow: var(--shadow-card);
+        }
+        .setting-block label { display: block; font-family: var(--font-display); font-weight: 600; font-size: 1.1rem; margin-bottom: 14px; }
+        input[type="range"] {
+            width: 100%; height: 6px; border-radius: 999px;
+            background: var(--surface-2); accent-color: var(--accent);
+            cursor: pointer;
+        }
+        .range-value { color: var(--accent); font-weight: 600; margin-left: 8px; }
+        .settings-actions { display: flex; gap: 12px; }
+        .settings-actions .btn { flex: 1; }
+    </style>
+</head>
+<body>
+
+    <div class="page-shell">
+        <div class="page-topbar">
+            <h1>⚙️ System Settings</h1>
+            <a href="{{ url_for('index') }}" class="back-link">← Menu (Esc)</a>
+        </div>
+
+        <div class="settings-shell">
+            <div class="setting-block">
+                <label for="speedRate">Speech speed <span class="range-value" id="speedValue">1.0×</span></label>
+                <input type="range" id="speedRate" min="0.5" max="2" step="0.1" value="1" aria-label="Speech speed configuration slider">
+            </div>
+
+            <div class="setting-block">
+                <label for="voicePitch">Speech pitch <span class="range-value" id="pitchValue">1.0</span></label>
+                <input type="range" id="voicePitch" min="0.5" max="1.5" step="0.1" value="1" aria-label="System voice pitch configuration slider">
+            </div>
+
+            <div class="settings-actions">
+                <button class="btn btn-primary" id="saveBtn">Save Preferences</button>
+                <a href="{{ url_for('index') }}" class="btn">Back to Menu</a>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { firebaseIsConfigured, db as firestoreDb } from "{{ url_for('static', filename='js/firebase-config.js') }}";
+        import { doc, setDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+        const db = firebaseIsConfigured ? firestoreDb : null;
+
+        const speedRate = document.getElementById('speedRate');
+        const voicePitch = document.getElementById('voicePitch');
+        const speedValue = document.getElementById('speedValue');
+        const pitchValue = document.getElementById('pitchValue');
+
+        function speak(msg) {
+            window.speechSynthesis.cancel();
+            const utterance = new SpeechSynthesisUtterance(msg);
+            utterance.rate = speedRate.value;
+            utterance.pitch = voicePitch.value;
+            window.speechSynthesis.speak(utterance);
+        }
+
+        function syncLabels() {
+            speedValue.innerText = `${parseFloat(speedRate.value).toFixed(1)}×`;
+            pitchValue.innerText = parseFloat(voicePitch.value).toFixed(1);
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            syncLabels();
+            speak("Voice configuration dashboard active. Use the sliders to adjust playback speed and pitch.");
+        });
+
+        document.querySelectorAll('input[type="range"]').forEach(slider => {
+            slider.addEventListener('input', syncLabels);
+            slider.addEventListener('change', () => speak("Testing voice playback configuration."));
+        });
+
+        document.getElementById('saveBtn').addEventListener('click', async () => {
+            if (!db) {
+                speak("Firebase isn't configured, so preferences can't be saved to the cloud right now.");
+                return;
+            }
+            try {
+                await setDoc(doc(db, "app-preferences", "user_profile_1"), {
+                    speed: speedRate.value,
+                    pitch: voicePitch.value
+                });
+                speak("Voice changes saved to your cloud profile.");
+            } catch (e) {
+                console.error("Settings save failed:", e);
+                speak("Error connecting to the database.");
+            }
+        });
+
+        window.addEventListener('keydown', (e) => { if (e.key === 'Escape') location.href = "{{ url_for('index') }}"; });
+    </script>
+</body>
+</html>

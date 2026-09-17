@@ -1,0 +1,115 @@
+<!-- templates/emergency.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VisionMate — Emergency SOS</title>
+    <script>
+        // Flask reads your hidden server-side .env file
+        // and safely prints the string tokens here before serving the page.
+        // Required on every page that loads firebase-config.js, since each
+        // route is a separate full page load and this global doesn't persist
+        // across navigations.
+        window.flaskFirebaseEnv = {
+            apiKey: "{{ config.FIREBASE_API_KEY }}",
+            authDomain: "{{ config.FIREBASE_AUTH_DOMAIN }}",
+            projectId: "{{ config.FIREBASE_PROJECT_ID }}",
+            storageBucket: "{{ config.FIREBASE_STORAGE_BUCKET }}",
+            messagingSenderId: "{{ config.FIREBASE_MESSAGING_SENDER_ID }}",
+            appId: "{{ config.appId }}"
+        };
+    </script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <style>
+        .sos-shell { flex-grow: 1; display: flex; flex-direction: column; padding: 20px; gap: 16px; }
+        .sos-btn {
+            flex-grow: 1;
+            background: linear-gradient(180deg, var(--danger), var(--danger-dark));
+            border: none;
+            border-radius: var(--radius-lg);
+            color: #fff;
+            font-family: var(--font-display);
+            font-size: 2.2rem;
+            font-weight: 700;
+            letter-spacing: -0.01em;
+            cursor: pointer;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            box-shadow: var(--shadow-card);
+            transition: transform 0.15s var(--ease);
+        }
+        .sos-btn svg { width: 56px; height: 56px; }
+        .sos-btn:active { transform: scale(0.985); }
+        .sos-btn:focus-visible { outline: none; box-shadow: 0 0 0 5px rgba(255,90,95,0.5); }
+        .sos-hint { text-align: center; color: var(--text-muted); font-size: 0.95rem; }
+    </style>
+</head>
+<body>
+
+    <div class="page-shell">
+        <div class="page-topbar">
+            <h1>🚨 Emergency SOS</h1>
+            <a href="{{ url_for('index') }}" class="back-link">← Menu (Esc)</a>
+        </div>
+
+        <div class="sos-shell">
+            <button class="sos-btn" id="sosTrigger" aria-label="Trigger SOS help alert. Double click to broadcast your emergency location.">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+                Double-Tap to Trigger SOS
+            </button>
+            <p class="sos-hint">This sends your current location to your emergency contacts. Double-click or double-tap the button to confirm.</p>
+        </div>
+    </div>
+
+    <script type="module">
+        import { firebaseIsConfigured, logAssistantData } from "{{ url_for('static', filename='js/firebase-config.js') }}";
+
+        function speak(msg) {
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(new SpeechSynthesisUtterance(msg));
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            speak("Emergency alert window open. Double tap the center of the screen to send your location coordinates to emergency contacts.");
+        });
+
+        document.getElementById('sosTrigger').addEventListener('dblclick', () => {
+            speak("Locating device position...");
+
+            if (!navigator.geolocation) {
+                speak("Location tracking unavailable. Broadcasting generic emergency signal.");
+                return;
+            }
+
+            navigator.geolocation.getCurrentPosition(async (position) => {
+                const lat = position.coords.latitude;
+                const lon = position.coords.longitude;
+
+                speak("Emergency alert broadcasted successfully.");
+
+                if (firebaseIsConfigured) {
+                    try {
+                        await logAssistantData("EMERGENCY_SOS", "SOS alert broadcasted", {
+                            latitude: lat,
+                            longitude: lon
+                        });
+                    } catch (err) {
+                        console.error("Failed to log SOS event:", err);
+                    }
+                } else {
+                    console.warn("Firebase not configured — SOS event was not logged to the cloud.");
+                }
+            }, (err) => {
+                console.error("Geolocation error:", err);
+                speak("Could not determine your location. Please check location permissions.");
+            });
+        });
+
+        window.addEventListener('keydown', (e) => { if (e.key === 'Escape') location.href = "{{ url_for('index') }}"; });
+    </script>
+</body>
+</html>

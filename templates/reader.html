@@ -1,0 +1,113 @@
+<!-- templates/reader.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VisionMate — Document Reader</title>
+
+    <!-- Client-side OCR engine -->
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+
+    <div class="page-shell">
+        <div class="page-topbar">
+            <h1>📝 Document Reader</h1>
+            <a href="{{ url_for('index') }}" class="back-link">← Menu (Esc)</a>
+        </div>
+
+        <div class="page-body">
+            <div class="camera-wrap">
+                <video id="camView" autoplay playsinline muted></video>
+                <div class="result-bar" id="textOutput">Point the camera at some text, then press Scan.</div>
+            </div>
+
+            <div class="action-row">
+                <button class="btn btn-primary" id="scanBtn">Scan Text (Space)</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Hidden canvas used to grab a still frame for OCR -->
+    <canvas id="captureCanvas" style="display:none;"></canvas>
+
+    <script>
+        const video = document.getElementById('camView');
+        const canvas = document.getElementById('captureCanvas');
+        const outputEl = document.getElementById('textOutput');
+        const scanBtn = document.getElementById('scanBtn');
+        let isScanning = false;
+
+        function speak(msg) {
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(new SpeechSynthesisUtterance(msg));
+        }
+
+        async function startCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "environment" },
+                    audio: false
+                });
+                video.srcObject = stream;
+            } catch (err) {
+                console.error("Camera access failed:", err);
+                outputEl.innerText = "Camera access failed. Check permissions.";
+                speak("Camera access failed. Please check permissions.");
+            }
+        }
+
+        async function scanText() {
+            if (isScanning) return;
+            isScanning = true;
+            scanBtn.disabled = true;
+
+            outputEl.innerText = "Reading...";
+            speak("Reading text now. Hold steady.");
+
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+
+            try {
+                const { data: { text } } = await Tesseract.recognize(canvas, 'eng');
+                const cleaned = text.trim();
+
+                if (cleaned) {
+                    outputEl.innerText = cleaned;
+                    speak(cleaned);
+                } else {
+                    outputEl.innerText = "No text detected. Try again.";
+                    speak("No text detected. Please try again.");
+                }
+            } catch (err) {
+                console.error("OCR error:", err);
+                outputEl.innerText = "Reading failed. Try again.";
+                speak("Reading failed. Please try again.");
+            } finally {
+                isScanning = false;
+                scanBtn.disabled = false;
+            }
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            speak("Document reader active. Point the camera at text and press Scan.");
+            startCamera();
+        });
+
+        scanBtn.addEventListener('click', scanText);
+
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                window.location.href = "{{ url_for('index') }}";
+            } else if (e.code === 'Space') {
+                e.preventDefault();
+                scanText();
+            }
+        });
+    </script>
+</body>
+</html>

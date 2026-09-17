@@ -1,0 +1,104 @@
+<!-- templates/logs.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VisionMate — Activity Logs</title>
+    <script>
+        // Flask reads your hidden server-side .env file
+        // and safely prints the string tokens here before serving the page.
+        // Required on every page that loads firebase-config.js, since each
+        // route is a separate full page load and this global doesn't persist
+        // across navigations.
+        window.flaskFirebaseEnv = {
+            apiKey: "{{ config.FIREBASE_API_KEY }}",
+            authDomain: "{{ config.FIREBASE_AUTH_DOMAIN }}",
+            projectId: "{{ config.FIREBASE_PROJECT_ID }}",
+            storageBucket: "{{ config.FIREBASE_STORAGE_BUCKET }}",
+            messagingSenderId: "{{ config.FIREBASE_MESSAGING_SENDER_ID }}",
+            appId: "{{ config.appId }}"
+        };
+    </script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <style>
+        .logs-shell { flex-grow: 1; padding: 20px; overflow-y: auto; }
+        .log-item {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-left: 4px solid var(--accent);
+            border-radius: var(--radius-sm);
+            padding: 16px 18px;
+            margin-bottom: 12px;
+            font-size: 1rem;
+        }
+        .log-time { color: var(--text-faint); font-size: 0.82rem; display: block; margin-top: 6px; }
+        .empty-state { color: var(--text-muted); text-align: center; margin-top: 40px; }
+    </style>
+</head>
+<body class="scrollable">
+
+    <div class="page-shell">
+        <div class="page-topbar">
+            <h1>🗂️ Activity Logs</h1>
+            <a href="{{ url_for('index') }}" class="back-link">← Menu (Esc)</a>
+        </div>
+
+        <div class="logs-shell" id="logContainer">Loading logs…</div>
+    </div>
+
+    <script type="module">
+        import { firebaseIsConfigured, db, auth } from "{{ url_for('static', filename='js/firebase-config.js') }}";
+        import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+        import { collection, query, where, orderBy, limit, onSnapshot } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+        const logContainer = document.getElementById('logContainer');
+
+        if (!firebaseIsConfigured) {
+            logContainer.innerHTML = `<p class="empty-state">Firebase isn't configured yet, so there's no activity to show. Set up your .env file to start logging events.</p>`;
+        } else {
+            // This is a fresh page load, so auth.currentUser isn't populated
+            // synchronously — Firebase Auth restores the session from storage
+            // asynchronously. Wait for onAuthStateChanged before querying.
+            onAuthStateChanged(auth, (user) => {
+                if (!user) {
+                    logContainer.innerHTML = `<p class="empty-state">Sign in to view your activity logs.</p>`;
+                    return;
+                }
+
+                // The security rules only allow reading docs where
+                // userId == request.auth.uid, and Firestore requires list
+                // queries to be provably scoped to match — so this where()
+                // clause is required, not optional.
+                const logQuery = query(
+                    collection(db, "activity-logs"),
+                    where("userId", "==", user.uid),
+                    orderBy("timestamp", "desc"),
+                    limit(20)
+                );
+
+                onSnapshot(logQuery, (snapshot) => {
+                    logContainer.innerHTML = "";
+                    if (snapshot.empty) {
+                        logContainer.innerHTML = `<p class="empty-state">No activity logged yet.</p>`;
+                        return;
+                    }
+                    snapshot.forEach((doc) => {
+                        const data = doc.data();
+                        const div = document.createElement('div');
+                        div.className = "log-item";
+                        div.innerHTML = `<strong>${data.type || 'Action'}</strong>: ${data.summary || 'Executed event'}
+                                         <span class="log-time">${data.timestamp ? new Date(data.timestamp.toDate()).toLocaleString() : 'Processing…'}</span>`;
+                        logContainer.appendChild(div);
+                    });
+                }, (err) => {
+                    console.error("Logs stream error:", err);
+                    logContainer.innerHTML = `<p class="empty-state">Couldn't load logs — check your Firestore security rules.</p>`;
+                });
+            });
+        }
+
+        window.addEventListener('keydown', (e) => { if (e.key === 'Escape') location.href = "{{ url_for('index') }}"; });
+    </script>
+</body>
+</html>

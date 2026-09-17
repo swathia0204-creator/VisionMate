@@ -1,0 +1,186 @@
+<!-- templates/object.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VisionMate — Object Scan</title>
+
+    <!-- Core AI Libraries loaded cleanly via CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+
+    <div class="page-shell">
+        <div class="page-topbar">
+            <h1>🔍 Object Scan</h1>
+            <a href="{{ url_for('index') }}" class="back-link">← Menu (Esc)</a>
+        </div>
+
+        <div class="page-body">
+            <div class="camera-wrap">
+                <video id="webcamView" autoplay playsinline muted></video>
+                <canvas id="canvasOverlay"></canvas>
+                <div class="result-bar" id="statusBar">Launching scanner…</div>
+            </div>
+
+            <div class="action-row">
+                <button class="btn btn-primary" id="describeBtn">Describe Scene (Space)</button>
+                <span class="status-pill" id="modeStatus">Live: 80 common objects</span>
+            </div>
+        </div>
+    </div>
+
+    <canvas id="captureCanvas" style="display:none;"></canvas>
+
+    <script>
+        const video = document.getElementById('webcamView');
+        const canvas = document.getElementById('canvasOverlay');
+        const ctx = canvas.getContext('2d');
+        const statusBar = document.getElementById('statusBar');
+        const describeBtn = document.getElementById('describeBtn');
+        const captureCanvas = document.getElementById('captureCanvas');
+        let model = null;
+        let lastSpokenObject = "";
+        let isScanning = false;
+        let isDescribing = false;
+
+        function speak(message) {
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(new SpeechSynthesisUtterance(message));
+        }
+
+        async function initScanner() {
+            speak("Launching local object scanner.");
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "environment" },
+                    audio: false
+                });
+                video.srcObject = stream;
+                video.onloadedmetadata = () => {
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                    loadModel();
+                };
+            } catch (err) {
+                statusBar.innerText = "Camera access failed. Check permissions.";
+                speak("Camera access failed. Verify permissions.");
+            }
+        }
+
+        async function loadModel() {
+            try {
+                statusBar.innerText = "Loading vision model…";
+                speak("Loading vision layers. Hold steady.");
+                model = await cocoSsd.load();
+                statusBar.innerText = "Scanner ready — point at an object.";
+                speak("Scanner ready. Press describe scene for anything not automatically recognized.");
+                isScanning = true;
+                runDetectionLoop();
+            } catch (err) {
+                statusBar.innerText = "Failed to initialize vision model.";
+                speak("Failed to initialize vision layers.");
+            }
+        }
+
+        // Fast, local, real-time — but only recognizes 80 fixed COCO categories
+        // (people, furniture, vehicles, common household items, etc).
+        async function runDetectionLoop() {
+            if (!isScanning || video.readyState !== 4) {
+                requestAnimationFrame(runDetectionLoop);
+                return;
+            }
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            const predictions = await model.detect(video);
+            let bestLabel = null;
+
+            predictions.forEach(pred => {
+                if (pred.score > 0.65) {
+                    const [x, y, w, h] = pred.bbox;
+                    ctx.strokeStyle = "#F2A93B";
+                    ctx.lineWidth = 4;
+                    ctx.strokeRect(x, y, w, h);
+                    ctx.fillStyle = "#F2A93B";
+                    const label = `${pred.class} ${Math.round(pred.score * 100)}%`;
+                    const textWidth = ctx.measureText(label).width;
+                    ctx.fillRect(x, y - 30, textWidth + 16, 28);
+                    ctx.fillStyle = "#14100A";
+                    ctx.font = "bold 16px 'Space Grotesk', system-ui";
+                    ctx.fillText(label, x + 8, y - 10);
+
+                    bestLabel = pred.class;
+                    if (pred.class !== lastSpokenObject) {
+                        lastSpokenObject = pred.class;
+                        speak(pred.class);
+                    }
+                }
+            });
+
+            statusBar.innerText = bestLabel ? `Detected: ${bestLabel}` : "Scanning…";
+            requestAnimationFrame(runDetectionLoop);
+        }
+
+        // On-demand, open-vocabulary — sends a still frame to a cloud vision
+        // model so it can describe absolutely anything in view, not just the
+        // 80 categories the local detector knows.
+        async function describeScene() {
+            if (isDescribing || video.readyState !== 4) return;
+            isDescribing = true;
+            describeBtn.disabled = true;
+            statusBar.innerText = "Describing scene…";
+            speak("Taking a closer look.");
+
+            captureCanvas.width = video.videoWidth;
+            captureCanvas.height = video.videoHeight;
+            captureCanvas.getContext('2d').drawImage(video, 0, 0, captureCanvas.width, captureCanvas.height);
+            const imageDataUrl = captureCanvas.toDataURL('image/jpeg', 0.85);
+
+            try {
+                const res = await fetch("{{ url_for('describe_scene_api') }}", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ image: imageDataUrl })
+                });
+                const data = await res.json().catch(() => ({}));
+
+                if (!res.ok) throw new Error(data.error || `Server responded ${res.status}`);
+
+                const description = data.description || "I couldn't make out anything specific.";
+                statusBar.innerText = description;
+                speak(description);
+            } catch (err) {
+                console.error("Scene description failed:", err);
+                const hint = /OPENAI_API_KEY/i.test(err.message || "")
+                    ? "Scene description needs an API key configured on the server."
+                    : "Couldn't reach the scene description service.";
+                statusBar.innerText = hint;
+                speak(hint);
+            } finally {
+                isDescribing = false;
+                describeBtn.disabled = false;
+            }
+        }
+
+        function exitScanner() {
+            isScanning = false;
+            if (video.srcObject) {
+                video.srcObject.getTracks().forEach(track => track.stop());
+            }
+            window.location.href = "{{ url_for('index') }}";
+        }
+
+        describeBtn.addEventListener('click', describeScene);
+
+        window.addEventListener('DOMContentLoaded', initScanner);
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') exitScanner();
+            else if (e.code === 'Space') { e.preventDefault(); describeScene(); }
+        });
+    </script>
+</body>
+</html>

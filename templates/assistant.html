@@ -1,0 +1,134 @@
+<!-- templates/assistant.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VisionMate — Voice Chat</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <style>
+        .chat-shell {
+            flex-grow: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            gap: 18px;
+            padding: 20px;
+        }
+        .mic-ring {
+            width: 88px; height: 88px;
+            border-radius: 50%;
+            border: 2px solid var(--border-strong);
+            display: flex; align-items: center; justify-content: center;
+            color: var(--accent);
+        }
+        .mic-ring.listening { border-color: var(--accent); animation: beacon-pulse 1.6s var(--ease) infinite; }
+        #promptText { font-family: var(--font-display); font-size: 1.6rem; font-weight: 600; max-width: 640px; }
+        #replyText { font-size: 1.15rem; color: var(--text-muted); max-width: 640px; line-height: 1.6; }
+        #statusText { font-size: 0.9rem; color: var(--text-faint); }
+    </style>
+</head>
+<body>
+
+    <div class="page-shell">
+        <div class="page-topbar">
+            <h1>💬 Voice Chat</h1>
+            <a href="{{ url_for('index') }}" class="back-link">← Menu (Esc)</a>
+        </div>
+
+        <div class="chat-shell">
+            <div class="mic-ring" id="micRing">
+                <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
+            </div>
+            <div id="promptText">Listening for query…</div>
+            <div id="replyText">Ask me anything</div>
+            <div id="statusText"></div>
+        </div>
+    </div>
+
+    <script>
+        const micRing = document.getElementById('micRing');
+        const promptText = document.getElementById('promptText');
+        const replyText = document.getElementById('replyText');
+        const statusText = document.getElementById('statusText');
+
+        // Keeps recent turns so follow-up questions have context.
+        // Trimmed client-side too, though the server also caps it.
+        let conversationHistory = [];
+
+        function speak(msg) {
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(new SpeechSynthesisUtterance(msg));
+        }
+
+        async function askAssistant(command) {
+            statusText.innerText = "Thinking…";
+            micRing.classList.remove('listening');
+            try {
+                const res = await fetch("{{ url_for('chat_api') }}", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ message: command, history: conversationHistory })
+                });
+
+                const data = await res.json().catch(() => ({}));
+
+                if (!res.ok) {
+                    const serverError = data.error || `Server responded ${res.status}`;
+                    throw new Error(serverError);
+                }
+
+                const answer = data.reply || "I didn't get a response that time.";
+                replyText.innerText = `AI: ${answer}`;
+                speak(answer);
+
+                conversationHistory.push({ role: "user", content: command });
+                conversationHistory.push({ role: "assistant", content: answer });
+                if (conversationHistory.length > 12) {
+                    conversationHistory = conversationHistory.slice(-12);
+                }
+            } catch (err) {
+                console.error("Chat request failed:", err);
+                const hint = /OPENAI_API_KEY/i.test(err.message || "")
+                    ? "The server is missing its OpenAI API key. Add OPENAI_API_KEY to your .env file and restart the server."
+                    : "Sorry, I couldn't reach the assistant service.";
+                replyText.innerText = `AI: ${hint}`;
+                speak(hint);
+            } finally {
+                statusText.innerText = "";
+            }
+        }
+
+        function initSpeech() {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) {
+                promptText.innerText = "Speech recognition isn't supported in this browser.";
+                return;
+            }
+
+            const rec = new SpeechRecognition();
+            rec.continuous = true;
+            rec.lang = 'en-US';
+
+            rec.onresult = (e) => {
+                const command = e.results[e.results.length - 1][0].transcript.trim();
+                promptText.innerText = `You: "${command}"`;
+                askAssistant(command);
+            };
+
+            rec.onend = () => micRing.classList.remove('listening');
+            micRing.classList.add('listening');
+            rec.start();
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            speak("Voice Assistant connected. Ask a question.");
+            initSpeech();
+        });
+
+        window.addEventListener('keydown', (e) => { if (e.key === 'Escape') location.href = "{{ url_for('index') }}"; });
+    </script>
+</body>
+</html>

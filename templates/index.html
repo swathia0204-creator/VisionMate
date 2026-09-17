@@ -1,0 +1,149 @@
+<!-- templates/index.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VisionMate — Sign In</title>
+
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+
+    <script>
+        // Flask reads your hidden server-side .env file
+        // and safely prints the string tokens here before serving the page.
+        window.flaskFirebaseEnv = {
+            apiKey: "{{ config.FIREBASE_API_KEY }}",
+            authDomain: "{{ config.FIREBASE_AUTH_DOMAIN }}",
+            projectId: "{{ config.FIREBASE_PROJECT_ID }}",
+            storageBucket: "{{ config.FIREBASE_STORAGE_BUCKET }}",
+            messagingSenderId: "{{ config.FIREBASE_MESSAGING_SENDER_ID }}",
+            appId: "{{ config.appId }}"
+        };
+    </script>
+</head>
+<body>
+
+    <!-- SIGN-IN / REGISTER SECURITY PORTAL -->
+    <div id="authPanel" class="auth-container">
+        <div class="auth-brand">
+            <div class="beacon-mark"></div>
+            <span class="auth-brand-name">VisionMate</span>
+        </div>
+
+        <div class="auth-card">
+            <h1 class="auth-title" id="authFormTitle">Sign in</h1>
+            <p class="auth-subtitle" id="authFormSubtitle">Your voice-guided companion for the world around you.</p>
+
+            <div class="input-group">
+                <label for="userEmail">Email address</label>
+                <input type="email" id="userEmail" class="input-field" placeholder="name@domain.com" autocomplete="username">
+            </div>
+
+            <div class="input-group">
+                <label for="userPassword">Password</label>
+                <input type="password" id="userPassword" class="input-field" placeholder="••••••••" autocomplete="current-password">
+            </div>
+
+            <button class="auth-btn btn btn-primary btn-block" id="submitAuthBtn">Sign in</button>
+            <div class="auth-status" id="authStatus" role="alert"></div>
+
+            <div class="toggle-link-container">
+                <span id="toggleInstructionText">Don't have an account?</span>
+                <button class="toggle-mode-btn" id="switchAuthModeBtn" aria-label="Switch between sign-in and account registration entry fields.">Register here</button>
+            </div>
+
+            <!-- Only shown when the server has no Firebase credentials configured -->
+            <div class="setup-notice" id="setupNotice">
+                <strong>Setup needed:</strong> this app can't reach Firebase yet because no project
+                credentials are configured. Copy <code>.env.example</code> to <code>.env</code> in the
+                project root, fill in your Firebase Web App config from the
+                Firebase Console → Project Settings → General → Your apps, then restart the server.
+            </div>
+        </div>
+    </div>
+
+    <!-- MAIN DASHBOARD HUB VIEW CONTAINER -->
+    <div id="appPanel" class="app-layout">
+        <header>
+            <div class="header-brand">
+                <div class="beacon-mark"></div>
+                <div>
+                    <span class="eyebrow">VisionMate</span>
+                    <h2>Command Hub</h2>
+                </div>
+            </div>
+            <button class="logout-btn" id="logoutBtn" aria-label="Sign out of system">Sign Out</button>
+        </header>
+
+        <main class="dashboard-grid">
+            <a href="{{ url_for('object_detection') }}" class="nav-block">
+                <span class="icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+                </span>
+                <span class="label">Object Scan</span>
+                <span class="desc">Detect rooms &amp; items</span>
+            </a>
+
+            <a href="{{ url_for('currency_reader') }}" class="nav-block">
+                <span class="icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M6 10v0M18 14v0"/></svg>
+                </span>
+                <span class="label">Money Reader</span>
+                <span class="desc">Identify cash bills</span>
+            </a>
+
+            <a href="{{ url_for('document_reader') }}" class="nav-block">
+                <span class="icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6M9 17h6"/></svg>
+                </span>
+                <span class="label">Document Reader</span>
+                <span class="desc">Read text aloud</span>
+            </a>
+
+            <a href="{{ url_for('voice_chat') }}" class="nav-block">
+                <span class="icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                </span>
+                <span class="label">Voice Chat</span>
+                <span class="desc">Ask AI assistant</span>
+            </a>
+
+            <a href="{{ url_for('emergency_sos') }}" class="nav-block emergency-block">
+                <span class="icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+                </span>
+                <span class="label">Emergency SOS</span>
+                <span class="desc">Broadcast panic alerts</span>
+            </a>
+
+            <a href="{{ url_for('color_scanner') }}" class="nav-block">
+                <span class="icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2a10 10 0 1 0 10 10c0-1.1-.9-2-2-2h-1.5a2.5 2.5 0 0 1 0-5H21A9.9 9.9 0 0 0 12 2z"/></svg>
+                </span>
+                <span class="label">Color Scanner</span>
+                <span class="desc">Match appearance variables</span>
+            </a>
+
+            <a href="{{ url_for('settings') }}" class="nav-block">
+                <span class="icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                </span>
+                <span class="label">System Settings</span>
+                <span class="desc">Modify calibration models</span>
+            </a>
+
+            <a href="{{ url_for('logs') }}" class="nav-block">
+                <span class="icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18v4H3zM3 10h18M3 10v11h18V10M8 14h8"/></svg>
+                </span>
+                <span class="label">Activity Logs</span>
+                <span class="desc">Review system telemetry</span>
+            </a>
+        </main>
+    </div>
+
+    <!-- Core modular application scripts loaded via Flask asset routing -->
+    <script type="module" src="{{ url_for('static', filename='js/firebase-config.js') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>

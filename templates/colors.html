@@ -1,0 +1,1651 @@
+<!-- templates/colors.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>VisionMate — Color Scanner</title>
+
+    <script>
+        // Firebase configuration provided by Flask from the .env file
+        window.flaskFirebaseEnv = {
+            apiKey: "{{ config.FIREBASE_API_KEY }}",
+            authDomain: "{{ config.FIREBASE_AUTH_DOMAIN }}",
+            projectId: "{{ config.FIREBASE_PROJECT_ID }}",
+            storageBucket: "{{ config.FIREBASE_STORAGE_BUCKET }}",
+            messagingSenderId: "{{ config.FIREBASE_MESSAGING_SENDER_ID }}",
+            appId: "{{ config.appId }}"
+        };
+    </script>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/style.css') }}">
+
+    <style>
+        /* Camera reticle */
+        .reticle {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 64px;
+            height: 64px;
+            transform: translate(-50%, -50%);
+            border: 3px solid #fff;
+            border-radius: 50%;
+            box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.4);
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        .swatch {
+            display: inline-block;
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            border: 2px solid rgba(255,255,255,0.7);
+            vertical-align: middle;
+            margin-right: 12px;
+        }
+
+        .result-line {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="page-shell">
+
+    <div class="page-topbar">
+        <h1>🎨 Color Scanner</h1>
+
+        <a href="{{ url_for('index') }}" class="back-link">
+            ← Menu (Esc)
+        </a>
+    </div>
+
+
+    <div class="page-body">
+
+        <div class="camera-wrap">
+
+            <video id="camView"
+                   autoplay
+                   playsinline
+                   muted>
+            </video>
+
+            <div class="reticle"></div>
+
+            <div class="result-bar">
+
+                <div class="result-line">
+
+                    <span class="swatch"
+                          id="colorSwatch"
+                          style="background:#333;">
+                    </span>
+
+                    <span id="scanDisplay">
+                        Starting camera…
+                    </span>
+
+                </div>
+
+            </div>
+
+        </div>
+
+
+        <div class="action-row">
+
+            <button class="btn btn-primary"
+                    id="scanBtn">
+                Identify Color (Space)
+            </button>
+
+            <span class="status-pill"
+                  id="autoStatus">
+                Auto-scan: off
+            </span>
+
+        </div>
+
+    </div>
+
+</div>
+
+
+<!-- Hidden canvas used for image processing -->
+<canvas id="captureCanvas"
+        style="display:none;">
+</canvas>
+
+
+<script type="module">
+
+    import {
+        firebaseIsConfigured,
+        logAssistantData
+    } from "{{ url_for('static', filename='js/firebase-config.js') }}";
+
+
+    /* =========================================================
+       ELEMENTS
+       ========================================================= */
+
+    const video = document.getElementById("camView");
+    const canvas = document.getElementById("captureCanvas");
+    const scanDisplay = document.getElementById("scanDisplay");
+    const colorSwatch = document.getElementById("colorSwatch");
+    const scanBtn = document.getElementById("scanBtn");
+    const autoStatus = document.getElementById("autoStatus");
+
+
+    /* =========================================================
+       VARIABLES
+       ========================================================= */
+
+    let autoInterval = null;
+    let lastSpoken = "";
+    let lastLoggedColor = "";
+
+    /*
+       Number of frames used for stable detection.
+
+       Instead of detecting the color from only one frame,
+       VisionMate checks several frames and selects the
+       most consistent result.
+    */
+    const FRAME_COUNT = 7;
+
+    /*
+       Delay between frames.
+    */
+    const FRAME_DELAY = 100;
+
+
+    /* =========================================================
+       TEXT TO SPEECH
+       ========================================================= */
+
+    function speak(message) {
+
+        try {
+
+            window.speechSynthesis.cancel();
+
+            const utterance =
+                new SpeechSynthesisUtterance(message);
+
+            utterance.rate = 0.95;
+            utterance.pitch = 1;
+
+            window.speechSynthesis.speak(utterance);
+
+        } catch (error) {
+
+            console.error(
+                "Speech synthesis error:",
+                error
+            );
+
+        }
+
+    }
+
+
+    /* =========================================================
+       RGB → HSV CONVERSION
+       =========================================================
+
+       HSV is more suitable for color classification than
+       direct RGB distance because:
+
+       H = Hue        → actual color
+       S = Saturation → color intensity
+       V = Value      → brightness
+
+    ========================================================= */
+
+    function rgbToHsv(r, g, b) {
+
+        r /= 255;
+        g /= 255;
+        b /= 255;
+
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+
+        const difference = max - min;
+
+        let h = 0;
+
+        if (difference === 0) {
+
+            h = 0;
+
+        } else if (max === r) {
+
+            h = 60 * (
+                ((g - b) / difference) % 6
+            );
+
+        } else if (max === g) {
+
+            h = 60 * (
+                ((b - r) / difference) + 2
+            );
+
+        } else {
+
+            h = 60 * (
+                ((r - g) / difference) + 4
+            );
+
+        }
+
+        if (h < 0) {
+            h += 360;
+        }
+
+        const s =
+            max === 0
+                ? 0
+                : difference / max;
+
+        const v = max;
+
+        return {
+            h: h,
+            s: s * 100,
+            v: v * 100
+        };
+
+    }
+
+
+    /* =========================================================
+       RGB → HEX
+       ========================================================= */
+
+    function rgbToHex(r, g, b) {
+
+        return "#" +
+            [r, g, b]
+                .map(value =>
+                    value
+                        .toString(16)
+                        .padStart(2, "0")
+                )
+                .join("");
+
+    }
+
+
+    /* =========================================================
+       MEDIAN FUNCTION
+       ========================================================= */
+
+    function median(values) {
+
+        if (!values.length) {
+            return 0;
+        }
+
+        const sorted =
+            [...values].sort(
+                (a, b) => a - b
+            );
+
+        const middle =
+            Math.floor(sorted.length / 2);
+
+        if (sorted.length % 2 === 0) {
+
+            return Math.round(
+                (sorted[middle - 1] +
+                 sorted[middle]) / 2
+            );
+
+        }
+
+        return Math.round(sorted[middle]);
+
+    }
+
+
+    /* =========================================================
+       SAMPLE CENTER COLOR
+       =========================================================
+
+       Instead of using a single pixel, VisionMate samples
+       a larger central region.
+
+       Median values reduce the effect of:
+       - noise
+       - reflections
+       - small shadows
+       - camera artifacts
+       - isolated bright pixels
+
+    ========================================================= */
+
+    function sampleCenterColor() {
+
+        const width = video.videoWidth;
+        const height = video.videoHeight;
+
+        if (!width || !height) {
+            return null;
+        }
+
+
+        canvas.width = width;
+        canvas.height = height;
+
+
+        const context =
+            canvas.getContext("2d", {
+                willReadFrequently: true
+            });
+
+
+        context.drawImage(
+            video,
+            0,
+            0,
+            width,
+            height
+        );
+
+
+        /*
+           Sample approximately 10% of the smallest
+           camera dimension.
+
+           This gives a stable central region while
+           still focusing on the object inside the ring.
+        */
+
+        const patchSize =
+            Math.max(
+                20,
+                Math.round(
+                    Math.min(width, height) * 0.10
+                )
+            );
+
+
+        const startX =
+            Math.max(
+                0,
+                Math.round(
+                    width / 2 -
+                    patchSize / 2
+                )
+            );
+
+
+        const startY =
+            Math.max(
+                0,
+                Math.round(
+                    height / 2 -
+                    patchSize / 2
+                )
+            );
+
+
+        const image =
+            context.getImageData(
+                startX,
+                startY,
+                patchSize,
+                patchSize
+            );
+
+
+        const redValues = [];
+        const greenValues = [];
+        const blueValues = [];
+
+        const brightnessValues = [];
+        const saturationValues = [];
+
+
+        /*
+           Sample every second pixel.
+
+           This reduces processing while keeping
+           enough information for reliable detection.
+        */
+
+        for (
+            let i = 0;
+            i < image.data.length;
+            i += 8
+        ) {
+
+            const r = image.data[i];
+            const g = image.data[i + 1];
+            const b = image.data[i + 2];
+
+
+            const hsv =
+                rgbToHsv(r, g, b);
+
+
+            /*
+               Ignore completely transparent pixels.
+            */
+
+            const alpha =
+                image.data[i + 3];
+
+            if (alpha === 0) {
+                continue;
+            }
+
+
+            redValues.push(r);
+            greenValues.push(g);
+            blueValues.push(b);
+
+            brightnessValues.push(hsv.v);
+            saturationValues.push(hsv.s);
+
+        }
+
+
+        if (!redValues.length) {
+            return null;
+        }
+
+
+        const r = median(redValues);
+        const g = median(greenValues);
+        const b = median(blueValues);
+
+
+        const hsv =
+            rgbToHsv(r, g, b);
+
+
+        const averageBrightness =
+            brightnessValues.reduce(
+                (sum, value) => sum + value,
+                0
+            ) / brightnessValues.length;
+
+
+        const averageSaturation =
+            saturationValues.reduce(
+                (sum, value) => sum + value,
+                0
+            ) / saturationValues.length;
+
+
+        return {
+            r,
+            g,
+            b,
+            hsv,
+            brightness: averageBrightness,
+            saturation: averageSaturation
+        };
+
+    }
+
+
+    /* =========================================================
+       COLOR CLASSIFICATION
+       =========================================================
+
+       The classifier uses HSV ranges.
+
+       This is more suitable than comparing RGB directly
+       because lighting changes can affect RGB values.
+
+    ========================================================= */
+
+    function classifyColor(rgb) {
+
+        const {
+            r,
+            g,
+            b,
+            hsv
+        } = rgb;
+
+
+        const {
+            h,
+            s,
+            v
+        } = hsv;
+
+
+        /* -----------------------------------------------------
+           BLACK
+           ----------------------------------------------------- */
+
+        if (v < 15) {
+
+            return {
+                name: "Black",
+                confidence: 95
+            };
+
+        }
+
+
+        /* -----------------------------------------------------
+           WHITE
+           ----------------------------------------------------- */
+
+        if (s < 15 && v >= 82) {
+
+            return {
+                name: "White",
+                confidence: 94
+            };
+
+        }
+
+
+        /* -----------------------------------------------------
+           GRAY
+           ----------------------------------------------------- */
+
+        if (s < 18 && v >= 20 && v < 82) {
+
+            return {
+                name: "Gray",
+                confidence: 90
+            };
+
+        }
+
+
+        /* -----------------------------------------------------
+           BROWN
+           ----------------------------------------------------- */
+
+        if (
+            h >= 10 &&
+            h < 40 &&
+            s >= 25 &&
+            v < 70
+        ) {
+
+            return {
+                name: "Brown",
+                confidence: 86
+            };
+
+        }
+
+
+        /* -----------------------------------------------------
+           RED
+           ----------------------------------------------------- */
+
+        if (
+            h < 10 ||
+            h >= 350
+        ) {
+
+            if (s >= 35) {
+
+                return {
+                    name: "Red",
+                    confidence: 93
+                };
+
+            }
+
+        }
+
+
+        /* -----------------------------------------------------
+           ORANGE
+           ----------------------------------------------------- */
+
+        if (
+            h >= 10 &&
+            h < 35 &&
+            s >= 35
+        ) {
+
+            return {
+                name: "Orange",
+                confidence: 90
+            };
+
+        }
+
+
+        /* -----------------------------------------------------
+           YELLOW
+           ----------------------------------------------------- */
+
+        if (
+            h >= 35 &&
+            h < 65 &&
+            s >= 30
+        ) {
+
+            return {
+                name: "Yellow",
+                confidence: 92
+            };
+
+        }
+
+
+        /* -----------------------------------------------------
+           GREEN
+           ----------------------------------------------------- */
+
+        if (
+            h >= 65 &&
+            h < 170 &&
+            s >= 25
+        ) {
+
+            return {
+                name: "Green",
+                confidence: 91
+            };
+
+        }
+
+
+        /* -----------------------------------------------------
+           CYAN
+           ----------------------------------------------------- */
+
+        if (
+            h >= 170 &&
+            h < 200 &&
+            s >= 25
+        ) {
+
+            return {
+                name: "Cyan",
+                confidence: 89
+            };
+
+        }
+
+
+        /* -----------------------------------------------------
+           BLUE
+           ----------------------------------------------------- */
+
+        if (
+            h >= 200 &&
+            h < 250 &&
+            s >= 25
+        ) {
+
+            return {
+                name: "Blue",
+                confidence: 93
+            };
+
+        }
+
+
+        /* -----------------------------------------------------
+           PURPLE
+           ----------------------------------------------------- */
+
+        if (
+            h >= 250 &&
+            h < 290 &&
+            s >= 25
+        ) {
+
+            return {
+                name: "Purple",
+                confidence: 90
+            };
+
+        }
+
+
+        /* -----------------------------------------------------
+           PINK / MAGENTA
+           ----------------------------------------------------- */
+
+        if (
+            h >= 290 &&
+            h < 350 &&
+            s >= 20
+        ) {
+
+            return {
+                name: "Pink",
+                confidence: 87
+            };
+
+        }
+
+
+        /* -----------------------------------------------------
+           LIGHT COLORS
+           -----------------------------------------------------
+
+           For low-saturation colors where the hue is still
+           meaningful, identify some common pastel colors.
+        ----------------------------------------------------- */
+
+        if (
+            s >= 15 &&
+            s < 35 &&
+            v > 70
+        ) {
+
+            if (h >= 35 && h < 65) {
+
+                return {
+                    name: "Light Yellow",
+                    confidence: 78
+                };
+
+            }
+
+            if (h >= 65 && h < 170) {
+
+                return {
+                    name: "Light Green",
+                    confidence: 78
+                };
+
+            }
+
+            if (h >= 200 && h < 250) {
+
+                return {
+                    name: "Light Blue",
+                    confidence: 78
+                };
+
+            }
+
+            if (h >= 250 && h < 290) {
+
+                return {
+                    name: "Lavender",
+                    confidence: 78
+                };
+
+            }
+
+            if (h >= 290 && h < 350) {
+
+                return {
+                    name: "Light Pink",
+                    confidence: 78
+                };
+
+            }
+
+        }
+
+
+        /* -----------------------------------------------------
+           FALLBACK
+           ----------------------------------------------------- */
+
+        /*
+           If the color does not fit a strong category,
+           classify it using basic RGB relationships.
+        */
+
+        if (
+            r > g * 1.25 &&
+            r > b * 1.25
+        ) {
+
+            return {
+                name: "Red",
+                confidence: 65
+            };
+
+        }
+
+
+        if (
+            g > r * 1.20 &&
+            g > b * 1.10
+        ) {
+
+            return {
+                name: "Green",
+                confidence: 65
+            };
+
+        }
+
+
+        if (
+            b > r * 1.20 &&
+            b > g * 1.10
+        ) {
+
+            return {
+                name: "Blue",
+                confidence: 65
+            };
+
+        }
+
+
+        return {
+            name: "Uncertain",
+            confidence: 50
+        };
+
+    }
+
+
+    /* =========================================================
+       IMAGE QUALITY CHECK
+       ========================================================= */
+
+    function getLightingMessage(rgb) {
+
+        const brightness =
+            rgb.brightness;
+
+
+        if (brightness < 12) {
+
+            return "Very dark";
+
+        }
+
+
+        if (brightness > 96) {
+
+            return "Too bright";
+
+        }
+
+
+        return "";
+
+    }
+
+
+    /* =========================================================
+       CAPTURE MULTIPLE FRAMES
+       ========================================================= */
+
+    function wait(milliseconds) {
+
+        return new Promise(
+            resolve =>
+                setTimeout(
+                    resolve,
+                    milliseconds
+                )
+        );
+
+    }
+
+
+    async function captureMultipleFrames() {
+
+        const results = [];
+
+
+        for (
+            let i = 0;
+            i < FRAME_COUNT;
+            i++
+        ) {
+
+            const rgb =
+                sampleCenterColor();
+
+
+            if (rgb) {
+
+                const classification =
+                    classifyColor(rgb);
+
+
+                results.push({
+                    rgb,
+                    classification
+                });
+
+            }
+
+
+            if (
+                i <
+                FRAME_COUNT - 1
+            ) {
+
+                await wait(
+                    FRAME_DELAY
+                );
+
+            }
+
+        }
+
+
+        return results;
+
+    }
+
+
+    /* =========================================================
+       MAJORITY VOTE
+       =========================================================
+
+       If several frames give the same color, that color
+       becomes the final result.
+
+    ========================================================= */
+
+    function getStableResult(results) {
+
+        if (!results.length) {
+            return null;
+        }
+
+
+        const counts = {};
+
+
+        for (const result of results) {
+
+            const name =
+                result.classification.name;
+
+
+            if (!counts[name]) {
+                counts[name] = 0;
+            }
+
+
+            counts[name]++;
+
+        }
+
+
+        let finalName = "Uncertain";
+        let highestCount = 0;
+
+
+        for (const name in counts) {
+
+            if (
+                counts[name] >
+                highestCount
+            ) {
+
+                highestCount =
+                    counts[name];
+
+                finalName = name;
+
+            }
+
+        }
+
+
+        const matchingResults =
+            results.filter(
+                result =>
+                    result.classification.name ===
+                    finalName
+            );
+
+
+        if (!matchingResults.length) {
+            return null;
+        }
+
+
+        /*
+           Average the RGB values of the matching frames.
+        */
+
+        let totalR = 0;
+        let totalG = 0;
+        let totalB = 0;
+
+        let totalClassifierConfidence = 0;
+
+
+        for (
+            const result of matchingResults
+        ) {
+
+            totalR += result.rgb.r;
+            totalG += result.rgb.g;
+            totalB += result.rgb.b;
+
+            totalClassifierConfidence +=
+                result.classification.confidence;
+
+        }
+
+
+        const r =
+            Math.round(
+                totalR /
+                matchingResults.length
+            );
+
+
+        const g =
+            Math.round(
+                totalG /
+                matchingResults.length
+            );
+
+
+        const b =
+            Math.round(
+                totalB /
+                matchingResults.length
+            );
+
+
+        const stability =
+            (
+                highestCount /
+                results.length
+            ) * 100;
+
+
+        const classifierConfidence =
+            totalClassifierConfidence /
+            matchingResults.length;
+
+
+        /*
+           Confidence is a stability score combined with
+           the classifier's confidence.
+
+           It is displayed as a confidence score, not as
+           a guaranteed probability.
+        */
+
+        const confidence =
+            Math.round(
+                (
+                    stability * 0.60 +
+                    classifierConfidence * 0.40
+                )
+            );
+
+
+        const finalRgb = {
+            r,
+            g,
+            b
+        };
+
+
+        return {
+            name: finalName,
+            confidence,
+            rgb: finalRgb,
+            hex: rgbToHex(r, g, b),
+            stability,
+            frameCount: results.length
+        };
+
+    }
+
+
+    /* =========================================================
+       MAIN COLOR IDENTIFICATION
+       ========================================================= */
+
+    async function identifyColor(
+        announce = true
+    ) {
+
+        if (
+            !video.videoWidth ||
+            !video.videoHeight
+        ) {
+
+            scanDisplay.innerText =
+                "Camera is not ready.";
+
+            return;
+
+        }
+
+
+        scanBtn.disabled = true;
+
+
+        scanDisplay.innerText =
+            "Analyzing color…";
+
+
+        try {
+
+            const results =
+                await captureMultipleFrames();
+
+
+            if (!results.length) {
+
+                scanDisplay.innerText =
+                    "Unable to read camera.";
+
+                return;
+
+            }
+
+
+            /*
+               Check the first frame for lighting.
+            */
+
+            const lightingMessage =
+                getLightingMessage(
+                    results[0].rgb
+                );
+
+
+            const finalResult =
+                getStableResult(results);
+
+
+            if (!finalResult) {
+
+                scanDisplay.innerText =
+                    "Unable to identify color.";
+
+                return;
+
+            }
+
+
+            const {
+                name,
+                confidence,
+                rgb,
+                hex
+            } = finalResult;
+
+
+            /*
+               If the camera is too dark or bright,
+               warn the user instead of pretending that
+               detection is perfect.
+            */
+
+            if (
+                lightingMessage &&
+                confidence < 75
+            ) {
+
+                scanDisplay.innerText =
+                    `${name} — ${confidence}% confidence`;
+
+                speak(
+                    `Lighting is ${lightingMessage}. ` +
+                    `Please move to better lighting and scan again.`
+                );
+
+            } else {
+
+                scanDisplay.innerText =
+                    `${name} (${hex}) — ${confidence}% confidence`;
+
+            }
+
+
+            colorSwatch.style.background =
+                hex;
+
+
+            /* -------------------------------------------------
+               VOICE OUTPUT
+            ------------------------------------------------- */
+
+            if (
+                announce &&
+                name !== "Uncertain" &&
+                name !== lastSpoken
+            ) {
+
+                lastSpoken = name;
+
+                speak(
+                    `Detected color: ${name}`
+                );
+
+            }
+
+
+            /* -------------------------------------------------
+               FIREBASE LOGGING
+            ------------------------------------------------- */
+
+            /*
+               Prevent repeated duplicate Firebase entries
+               when auto-scan is enabled.
+            */
+
+            if (
+                firebaseIsConfigured &&
+                name !== "Uncertain" &&
+                name !== lastLoggedColor
+            ) {
+
+                lastLoggedColor = name;
+
+
+                await logAssistantData(
+                    "COLOR_SCAN",
+                    `Detected ${name} (${hex})`,
+                    {
+                        name: name,
+                        hex: hex,
+                        confidence: confidence,
+                        stability: Math.round(
+                            finalResult.stability
+                        ),
+                        rgb: {
+                            r: rgb.r,
+                            g: rgb.g,
+                            b: rgb.b
+                        }
+                    }
+                );
+
+            }
+
+        } catch (error) {
+
+            console.error(
+                "Color detection error:",
+                error
+            );
+
+
+            scanDisplay.innerText =
+                "Color detection failed.";
+
+        } finally {
+
+            scanBtn.disabled = false;
+
+        }
+
+    }
+
+
+    /* =========================================================
+       START CAMERA
+       ========================================================= */
+
+    async function startCamera() {
+
+        try {
+
+            /*
+             ====================================================
+             CAMERA SETTINGS
+             ====================================================
+
+             facingMode:
+                 Prefer the rear/environment camera.
+
+             width:
+                 Request HD width.
+
+             height:
+                 Request HD height.
+
+             ideal:
+                 The browser will use the requested quality
+                 when supported, but can select another supported
+                 resolution if necessary.
+             */
+
+            const stream =
+                await navigator.mediaDevices.getUserMedia({
+
+                    video: {
+
+                        facingMode: {
+                            ideal: "environment"
+                        },
+
+                        width: {
+                            ideal: 1280
+                        },
+
+                        height: {
+                            ideal: 720
+                        }
+
+                    },
+
+                    audio: false
+
+                });
+
+
+            video.srcObject =
+                stream;
+
+
+            await new Promise(
+                resolve => {
+
+                    if (
+                        video.readyState >= 1
+                    ) {
+
+                        resolve();
+
+                    } else {
+
+                        video.onloadedmetadata =
+                            resolve;
+
+                    }
+
+                }
+            );
+
+
+            /*
+               Start playing the camera.
+            */
+
+            await video.play();
+
+
+            scanDisplay.innerText =
+                "Center an object in the ring, then scan.";
+
+
+            speak(
+                "Color scanner ready. " +
+                "Center an object inside the ring " +
+                "and press scan."
+            );
+
+
+            console.log(
+                "Camera resolution:",
+                video.videoWidth,
+                "x",
+                video.videoHeight
+            );
+
+
+        } catch (error) {
+
+            console.error(
+                "Camera access failed:",
+                error
+            );
+
+
+            if (
+                error.name ===
+                "NotAllowedError"
+            ) {
+
+                scanDisplay.innerText =
+                    "Camera permission denied.";
+
+                speak(
+                    "Camera permission was denied. " +
+                    "Please allow camera access."
+                );
+
+            } else if (
+                error.name ===
+                "NotFoundError"
+            ) {
+
+                scanDisplay.innerText =
+                    "No camera found.";
+
+                speak(
+                    "No camera was found."
+                );
+
+            } else {
+
+                scanDisplay.innerText =
+                    "Camera access failed. Check permissions.";
+
+                speak(
+                    "Camera access failed. " +
+                    "Please check camera permissions."
+                );
+
+            }
+
+        }
+
+    }
+
+
+    /* =========================================================
+       NORMAL SCAN BUTTON
+       ========================================================= */
+
+    scanBtn.addEventListener(
+        "click",
+        () => {
+
+            identifyColor(true);
+
+        }
+    );
+
+
+    /* =========================================================
+       DOUBLE CLICK → AUTO SCAN
+       ========================================================= */
+
+    scanBtn.addEventListener(
+        "dblclick",
+        () => {
+
+            if (autoInterval) {
+
+                clearInterval(
+                    autoInterval
+                );
+
+                autoInterval = null;
+
+                autoStatus.innerText =
+                    "Auto-scan: off";
+
+
+                speak(
+                    "Continuous scanning stopped."
+                );
+
+            } else {
+
+                /*
+                   Scan every 2 seconds.
+
+                   Multiple frames are already captured
+                   during each scan, so this gives enough
+                   time for processing.
+                */
+
+                autoInterval =
+                    setInterval(
+                        () =>
+                            identifyColor(true),
+                        2000
+                    );
+
+
+                autoStatus.innerText =
+                    "Auto-scan: on";
+
+
+                speak(
+                    "Continuous scanning started."
+                );
+
+            }
+
+        }
+    );
+
+
+    /* =========================================================
+       PAGE START
+       ========================================================= */
+
+    window.addEventListener(
+        "DOMContentLoaded",
+        () => {
+
+            speak(
+                "Color identifier launched. " +
+                "Hold an object steady in front of the camera."
+            );
+
+            startCamera();
+
+        }
+    );
+
+
+    /* =========================================================
+       KEYBOARD CONTROLS
+       ========================================================= */
+
+    window.addEventListener(
+        "keydown",
+        event => {
+
+            /* -----------------------------------------------
+               ESC → RETURN TO MENU
+            ------------------------------------------------ */
+
+            if (
+                event.key === "Escape"
+            ) {
+
+                if (
+                    video.srcObject
+                ) {
+
+                    video.srcObject
+                        .getTracks()
+                        .forEach(
+                            track =>
+                                track.stop()
+                        );
+
+                }
+
+
+                if (
+                    autoInterval
+                ) {
+
+                    clearInterval(
+                        autoInterval
+                    );
+
+                }
+
+
+                location.href =
+                    "{{ url_for('index') }}";
+
+            }
+
+
+            /* -----------------------------------------------
+               SPACE → SCAN
+            ------------------------------------------------ */
+
+            else if (
+                event.code === "Space"
+            ) {
+
+                event.preventDefault();
+
+                if (
+                    !scanBtn.disabled
+                ) {
+
+                    identifyColor(true);
+
+                }
+
+            }
+
+        }
+    );
+
+
+    /* =========================================================
+       CLEAN CAMERA WHEN LEAVING PAGE
+       ========================================================= */
+
+    window.addEventListener(
+        "beforeunload",
+        () => {
+
+            if (
+                video.srcObject
+            ) {
+
+                video.srcObject
+                    .getTracks()
+                    .forEach(
+                        track =>
+                            track.stop()
+                    );
+
+            }
+
+
+            if (
+                autoInterval
+            ) {
+
+                clearInterval(
+                    autoInterval
+                );
+
+            }
+
+        }
+    );
+
+</script>
+
+</body>
+</html>
